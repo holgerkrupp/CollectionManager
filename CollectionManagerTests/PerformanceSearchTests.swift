@@ -33,6 +33,26 @@ import SwiftData
         XCTAssertTrue(index.matches(itemID: item.id, normalizedQuery: "5678.5"))
     }
 
+    func testLargeQueryCancellationCanInterruptSorting() async throws {
+        let items = CollectionPerformanceFixture.items(count: 50_000, collectionID: UUID())
+        let request = ItemQueryRequest(items: items, searchIndex: ItemSearchIndex(items: items), searchText: "", sort: .titleAscending)
+        let query = Task.detached(priority: .userInitiated) {
+            try ItemQueryProcessor.evaluate(request)
+        }
+        let canceller = Task {
+            try? await Task.sleep(nanoseconds: 1_000_000)
+            query.cancel()
+        }
+        defer { canceller.cancel() }
+
+        do {
+            _ = try await query.value
+            XCTFail("The large superseded query should not finish after cancellation")
+        } catch {
+            XCTAssertTrue(error is CancellationError)
+        }
+    }
+
     func testRebuildRemovesDeletedRowsAndUpdatesChangedMetadata() {
         let id = UUID()
         var items = CollectionPerformanceFixture.items(count: 2, collectionID: id)

@@ -18,4 +18,11 @@ enum ApplicationPreferences {
         #endif
         return .standard
     }()
+
+    /// Returns a view over the same isolated defaults domain used by the app.
+    /// Tests can inject a suite without changing the production preference
+    /// selection or the UI-testing isolation rules above.
+    static var navigationStore: NavigationPreferenceStore {
+        NavigationPreferenceStore(defaults: defaults)
+    }
 }

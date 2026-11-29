@@ -14,14 +14,19 @@ struct RootView: View {
     @State private var showingSettings = false
     #endif
     @State private var showingOnboarding = false
-    @State private var selectedCollectionID: UUID?
-    @State private var pendingNavigationID: UUID?
+    @SceneStorage("navigation.destination") private var sceneDestinationRaw = NavigationDestination.overviewRawValue
+    @State private var selectedDestination: NavigationDestination = .overview
+    @State private var pendingNavigation: NavigationDestination?
     @State private var showingUnsavedEdits = false
     @State private var collectionPendingDeletion: CollectionModel?
     var body: some View {
         NavigationSplitView {
-            List(selection: Binding(get: { selectedCollectionID }, set: requestSelection)) {
-                Section("Your collections") { ForEach(store.collections) { collection in CollectionRow(collection: collection).tag(collection.id).swipeActions(edge: .trailing, allowsFullSwipe: false) { if collection.role.canDelete { Button(role: .destructive) { collectionPendingDeletion = collection } label: { Label("Delete", systemImage: "trash") } } } } }
+            List(selection: Binding(get: { Optional(selectedDestination) }, set: requestSelection)) {
+                Section {
+                    Label("Overview", systemImage: "square.grid.2x2")
+                        .tag(NavigationDestination.overview)
+                }
+                Section("Your collections") { ForEach(store.collections) { collection in CollectionRow(collection: collection).tag(NavigationDestination.collection(collection.id)).swipeActions(edge: .trailing, allowsFullSwipe: false) { if collection.role.canDelete { Button(role: .destructive) { collectionPendingDeletion = collection } label: { Label("Delete", systemImage: "trash") } } } } }
                 Section {
                     #if os(macOS)
                     Button {
@@ -32,8 +37,22 @@ struct RootView: View {
                     Button { showingSettings = true } label: { Label("Settings", systemImage: "gearshape") }
                     #endif
                 }
-            }.refreshable { await store.syncCollections() }.navigationTitle("Collections").onChange(of: store.selectedCollection?.id) { _, id in if selectedCollectionID != id { selectedCollectionID = id } }.toolbar { ToolbarItem(placement: .platformTrailing) { Button { showingNewCollection = true } label: { Label("New collection", systemImage: "plus") }.help("Create a new collection") } }
-        } detail: { if store.selectedCollection != nil { CollectionDetailView() } else { ContentUnavailableView("No collections yet", systemImage: "square.stack.3d.up", description: Text("Create your first collection to get started.")) } }
+            }.refreshable { await store.syncCollections() }
+                .navigationTitle("Collections")
+                .onChange(of: store.navigationDestination) { _, destination in
+                    selectedDestination = destination
+                    sceneDestinationRaw = destination.rawValue
+                }
+                .toolbar { ToolbarItem(placement: .platformTrailing) { Button { showingNewCollection = true } label: { Label("New collection", systemImage: "plus") }.help("Create a new collection") } }
+        } detail: {
+            switch selectedDestination {
+            case .overview:
+                CollectionOverviewView()
+            case .collection(let id):
+                if store.selectedCollection?.id == id { CollectionDetailView() }
+                else { ProgressView("Opening collection…") }
+            }
+        }
         .alert("Library update failed", isPresented: Binding(get: { store.persistenceError != nil }, set: { if !$0 { store.persistenceError = nil } })) {
             Button("OK") { store.persistenceError = nil }
         } message: { Text(store.persistenceError ?? String(localized: "Your library could not save this change.")) }
@@ -48,6 +67,8 @@ struct RootView: View {
             }
         }
         .onAppear {
+            selectedDestination = store.navigationDestination
+            sceneDestinationRaw = selectedDestination.rawValue
             AppTips.hasCompletedOnboarding = onboardingCompleted
             if !onboardingCompleted { showingOnboarding = true }
         }
@@ -61,7 +82,7 @@ struct RootView: View {
                 if let id = store.selectedCollection?.id { store.editSessions.session(for: id).revert() }
                 completeNavigation()
             }
-            Button("Keep Editing", role: .cancel) { pendingNavigationID = nil }
+            Button("Keep Editing", role: .cancel) { pendingNavigation = nil }
         } message: {
             Text("Resizing and switching layouts keep your edits. Choose what happens when you leave this collection.")
         }
@@ -70,24 +91,31 @@ struct RootView: View {
             Button("Delete Collection", role: .destructive) { if let collection = collectionPendingDeletion { Task { await store.deleteCollection(collection) } }; collectionPendingDeletion = nil }
         }
     }
-    private func requestSelection(_ id: UUID?) {
-        guard id != nil else { return }
-        guard id != store.selectedCollection?.id else { selectedCollectionID = id; return }
+    private func requestSelection(_ destination: NavigationDestination?) {
+        let destination = destination ?? .overview
+        guard destination != store.navigationDestination else {
+            selectedDestination = destination
+            return
+        }
         if let currentID = store.selectedCollection?.id,
            store.editSessions.session(for: currentID).hasChanges {
-            pendingNavigationID = id
+            pendingNavigation = destination
             showingUnsavedEdits = true
         } else {
-            selectedCollectionID = id
-            store.select(id)
+            commitNavigation(destination)
         }
     }
 
     private func completeNavigation() {
-        let id = pendingNavigationID
-        pendingNavigationID = nil
-        selectedCollectionID = id
-        store.select(id)
+        guard let destination = pendingNavigation else { return }
+        pendingNavigation = nil
+        commitNavigation(destination)
+    }
+
+    private func commitNavigation(_ destination: NavigationDestination) {
+        selectedDestination = destination
+        sceneDestinationRaw = destination.rawValue
+        store.select(destination)
     }
 
     private func saveCurrentEdits() -> Bool {
@@ -103,6 +131,40 @@ struct RootView: View {
         return !session.hasChanges
     }
 
+}
+
+private struct CollectionOverviewView: View {
+    @Environment(AppStore.self) private var store
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("Your collection overview", systemImage: "square.grid.2x2")
+                        .font(.title2.weight(.semibold))
+                    Text(store.collections.isEmpty
+                         ? String(localized: "Create a collection to start organizing the things you want to remember.")
+                         : String(localized: "Choose a collection from the sidebar when you are ready to browse its items."))
+                        .foregroundStyle(.secondary)
+                }
+                if !store.collections.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Collections").font(.headline)
+                        ForEach(store.collections) { collection in
+                            Label(collection.name, systemImage: collection.icon)
+                                .foregroundStyle(.primary)
+                        }
+                    }
+                    .padding()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 14))
+                }
+            }
+            .frame(maxWidth: 620, alignment: .leading)
+            .padding()
+        }
+        .navigationTitle("Overview")
+    }
 }
 
 struct CollectionRow: View { let collection: CollectionModel; var body: some View { HStack(spacing: 12) { Image(systemName: collection.icon).font(.title3).foregroundStyle(Color.accentColor).frame(width: 30); VStack(alignment: .leading) { Text(collection.name).font(.headline); Text(collection.caption).font(.caption).foregroundStyle(.secondary) } } } }

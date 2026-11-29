@@ -206,10 +206,9 @@ private struct IsolatedTestLayout: ViewModifier {
                             CloudShareInvitationInbox.shared.install { metadata in
                                 await store.acceptShare(metadata: metadata)
                             }
-                            store.loadCollections()
+                            store.load()
                             WebSyncScheduler.schedule(context: container.mainContext)
                             await Task.yield()
-                            await store.loadSelectedCollectionInBackground()
                             await store.syncCollections()
                             await store.updateSpotlightIndex()
                         }

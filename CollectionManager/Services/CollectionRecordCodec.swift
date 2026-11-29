@@ -276,6 +276,51 @@ actor CollectionRecordCodec: ModelActor, DurableSwiftDataRecordCodec {
         return all.filter { $0.scope == scope.rawValue && $0.active && (scope != .private || !joinedIDs.contains($0.collectionID)) }.map { CKRecordZone.ID(zoneName: $0.zoneName, ownerName: $0.ownerName) }
     }
 
+    /// Returns the local record identities that belong to one routed zone. A
+    /// token-expiry rebuild uses this set to turn a complete server view into
+    /// explicit deletions without scanning unrelated collections.
+    func knownRecordIDs(in zoneID: CKRecordZone.ID, scope: CollaborationDatabaseScope) throws -> Set<CKRecord.ID> {
+        beginOperation()
+        defer { endOperation() }
+
+        let zoneName = zoneID.zoneName
+        let ownerName = zoneID.ownerName
+        let rawScope = scope.rawValue
+        var result = Set<CKRecord.ID>()
+        let systemStates = try modelContext.fetch(FetchDescriptor<CollectionCloudRecordState>(predicate: #Predicate {
+            $0.partition == partition && $0.scope == rawScope && $0.zoneName == zoneName && $0.ownerName == ownerName
+        }))
+        for state in systemStates {
+            result.insert(CKRecord.ID(recordName: state.recordName, zoneID: zoneID))
+        }
+
+        let collectionIDs = Set(try zones().filter {
+            $0.partition == partition && $0.scope == rawScope && $0.zoneName == zoneName && $0.ownerName == ownerName
+        }.map(\.collectionID))
+        for collectionID in collectionIDs {
+            if try first(FetchDescriptor<CollectionRecord>(predicate: #Predicate { $0.id == collectionID })) != nil {
+                result.insert(CKRecord.ID(recordName: collectionID.uuidString, zoneID: zoneID))
+            }
+            for item in try modelContext.fetch(FetchDescriptor<ItemRecord>(predicate: #Predicate { $0.collectionID == collectionID })) {
+                result.insert(CKRecord.ID(recordName: item.id.uuidString, zoneID: zoneID))
+            }
+            for event in try modelContext.fetch(FetchDescriptor<EventRecord>(predicate: #Predicate { $0.collectionID == collectionID })) {
+                result.insert(CKRecord.ID(recordName: event.id.uuidString, zoneID: zoneID))
+            }
+            for rating in try modelContext.fetch(FetchDescriptor<ItemRatingRecord>(predicate: #Predicate { $0.collectionID == collectionID })) {
+                result.insert(CKRecord.ID(recordName: "\(rating.itemID.uuidString)-rating-\(rating.participantID)", zoneID: zoneID))
+            }
+            for comment in try modelContext.fetch(FetchDescriptor<ItemCommentRecord>(predicate: #Predicate { $0.collectionID == collectionID })) {
+                result.insert(CKRecord.ID(recordName: comment.id.uuidString, zoneID: zoneID))
+            }
+        }
+
+        for row in try outgoing().filter({ $0.scope == rawScope && $0.zoneName == zoneName && $0.ownerName == ownerName }) {
+            result.insert(rowID(row))
+        }
+        return result
+    }
+
     private func locator(for collectionID: UUID) throws -> CollectionZone {
         let matching = try zones().filter { $0.collectionID == collectionID }
         if let zone = matching.first(where: { $0.scope == "shared" }) ?? matching.first { return zone }
@@ -318,6 +363,19 @@ actor CollectionRecordCodec: ModelActor, DurableSwiftDataRecordCodec {
         value.lastFailure = nil
         try commit()
         eventFailureDiagnostic = nil
+    }
+
+    /// Discard only CKSyncEngine's opaque database progress after the server
+    /// reports an expired change token. The durable outbox, record system
+    /// fields, local history cursor and legacy recovery rows remain intact.
+    func resetEngineState(for scope: CollaborationDatabaseScope) throws {
+        beginOperation()
+        defer { endOperation() }
+
+        let value = try state(scope)
+        value.engineState = nil
+        value.lastFailure = nil
+        try commit()
     }
     func reportStatePersistenceFailure(_ failure: CollaborationFailure, for scope: CollaborationDatabaseScope) {
         beginOperation()

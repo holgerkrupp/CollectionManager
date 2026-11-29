@@ -47,13 +47,13 @@ nonisolated enum ItemQueryProcessor {
         let sorted: [CollectionItem]
         switch request.sort {
         case .updatedDescending:
-            sorted = filtered.sorted { $0.updatedAt > $1.updatedAt }
+            sorted = try cancellableSorted(filtered) { $0.updatedAt > $1.updatedAt }
         case .titleAscending:
-            sorted = filtered.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+            sorted = try cancellableSorted(filtered) { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
         case .dateAscending:
-            sorted = filtered.sorted { dateSorts($0, before: $1, ascending: true) }
+            sorted = try cancellableSorted(filtered) { dateSorts($0, before: $1, ascending: true) }
         case .dateDescending:
-            sorted = filtered.sorted { dateSorts($0, before: $1, ascending: false) }
+            sorted = try cancellableSorted(filtered) { dateSorts($0, before: $1, ascending: false) }
         case .metadata(let fieldID, let direction):
             if let field = request.metadataFields.first(where: { $0.id == fieldID }) {
                 // A task-local formatter preserves locale parsing semantics
@@ -61,15 +61,78 @@ nonisolated enum ItemQueryProcessor {
                 let formatter = NumberFormatter()
                 formatter.numberStyle = .decimal
                 formatter.locale = request.locale
-                sorted = filtered.sorted { metadataSorts($0, before: $1, field: field, direction: direction, formatter: formatter) }
+                sorted = try cancellableSorted(filtered) {
+                    metadataSorts($0, before: $1, field: field, direction: direction, formatter: formatter)
+                }
             } else {
-                sorted = filtered.sorted { $0.updatedAt > $1.updatedAt }
+                sorted = try cancellableSorted(filtered) { $0.updatedAt > $1.updatedAt }
             }
         }
-        // Swift's sort comparator cannot throw. Cancellation still prevents an
-        // obsolete completed sort from being published by the caller.
         try Task.checkCancellation()
         return sorted
+    }
+
+    /// Swift's standard sort cannot observe cancellation until the complete
+    /// comparison pass finishes. Merge runs in bounded chunks so a superseded
+    /// query can stop during a large sort instead of holding the worker alive
+    /// until all comparisons complete. Choosing the left element on equal
+    /// comparisons preserves the input order used by the existing query rules.
+    private static func cancellableSorted(_ values: [CollectionItem], by areInIncreasingOrder: (CollectionItem, CollectionItem) -> Bool) throws -> [CollectionItem] {
+        guard values.count > 1 else { return values }
+
+        var source = Array(values.indices)
+        var target = source
+        var runLength = 1
+
+        while runLength < source.count {
+            try Task.checkCancellation()
+            var start = 0
+            while start < source.count {
+                let middle = min(start + runLength, source.count)
+                let end = min(middle + runLength, source.count)
+                var left = start
+                var right = middle
+                var output = start
+
+                while left < middle && right < end {
+                    if output.isMultiple(of: 256) { try Task.checkCancellation() }
+                    let leftIndex = source[left]
+                    let rightIndex = source[right]
+                    if areInIncreasingOrder(values[rightIndex], values[leftIndex]) {
+                        target[output] = rightIndex
+                        right += 1
+                    } else {
+                        target[output] = leftIndex
+                        left += 1
+                    }
+                    output += 1
+                }
+                while left < middle {
+                    if output.isMultiple(of: 256) { try Task.checkCancellation() }
+                    target[output] = source[left]
+                    left += 1
+                    output += 1
+                }
+                while right < end {
+                    if output.isMultiple(of: 256) { try Task.checkCancellation() }
+                    target[output] = source[right]
+                    right += 1
+                    output += 1
+                }
+                start = end
+            }
+            swap(&source, &target)
+            if runLength > source.count / 2 { break }
+            runLength *= 2
+        }
+
+        var result: [CollectionItem] = []
+        result.reserveCapacity(source.count)
+        for (offset, index) in source.enumerated() {
+            if offset.isMultiple(of: 256) { try Task.checkCancellation() }
+            result.append(values[index])
+        }
+        return result
     }
 
     private static func dateSorts(_ lhs: CollectionItem, before rhs: CollectionItem, ascending: Bool) -> Bool {

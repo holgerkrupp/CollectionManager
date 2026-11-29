@@ -121,7 +121,15 @@ import SwiftData
                     }
                 }
                 try await pool.restorePendingChanges(in: scope)
-                try await pool.fetchChanges(in: scope, zoneIDs: zones.isEmpty ? nil : zones)
+                do {
+                    try await pool.fetchChanges(in: scope, zoneIDs: zones.isEmpty ? nil : zones)
+                } catch where Self.isChangeTokenExpired(error) {
+                    // CKSyncEngine persists its zone tokens inside the opaque
+                    // serialization. Retrying with that serialization repeats
+                    // the same expired token, so rebuild only this database
+                    // scope before resuming normal incremental transport.
+                    try await recoverExpiredChangeToken(codec: codec, pool: pool, scope: scope, zones: zones)
+                }
                 try await pool.sendChanges(in: scope, zoneIDs: zones.isEmpty ? nil : zones)
             }
             let pendingPrivate = try await codec.pendingLocalChanges(in: .private)
@@ -138,6 +146,56 @@ import SwiftData
         needsContinuation = try await codec.hasEligibleUnstagedMutations()
         legacyReviewCount = try await codec.unreconciledBaselineCount()
         if !needsContinuation { try await codec.finishSynchronization() }
+    }
+
+    private static func isChangeTokenExpired(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        return nsError.domain == CKErrorDomain && nsError.code == CKError.Code.changeTokenExpired.rawValue
+    }
+
+    private func recoverExpiredChangeToken(
+        codec: CollectionRecordCodec,
+        pool: CloudKitSyncEnginePool,
+        scope: CollaborationDatabaseScope,
+        zones: [CKRecordZone.ID]
+    ) async throws {
+        await pool.shutdown()
+        try await codec.resetEngineState(for: scope)
+        try await pool.start()
+
+        let database = scope == .shared ? cloudContainer.sharedCloudDatabase : cloudContainer.privateCloudDatabase
+        let recordTypes = ["Collection", "CollectionItem", "CollectionEvent", "CollectionItemRating", "CollectionItemComment"]
+        for zone in zones {
+            var records: [CKRecord] = []
+            for recordType in recordTypes {
+                records += try await allRecords(ofType: recordType, in: zone, database: database)
+            }
+            let serverIDs = Set(records.map(\.recordID))
+            let knownIDs = try await codec.knownRecordIDs(in: zone, scope: scope)
+            let deleted = Array(knownIDs.subtracting(serverIDs))
+            // Apply the complete bounded zone view before fetching a new
+            // incremental token. Local outbox intent remains authoritative in
+            // the codec, so offline saves/deletes are not overwritten here.
+            try await codec.applyRemoteChanges(records: records, deletedRecordIDs: deleted, in: scope)
+        }
+        try await pool.fetchChanges(in: scope, zoneIDs: zones.isEmpty ? nil : zones)
+    }
+
+    private func allRecords(ofType recordType: String, in zone: CKRecordZone.ID, database: CKDatabase) async throws -> [CKRecord] {
+        let query = CKQuery(recordType: recordType, predicate: NSPredicate(value: true))
+        var records: [CKRecord] = []
+        var cursor: CKQueryOperation.Cursor?
+        repeat {
+            let page: (matchResults: [(CKRecord.ID, Result<CKRecord, Error>)], queryCursor: CKQueryOperation.Cursor?)
+            if let cursor {
+                page = try await database.records(continuingMatchFrom: cursor, desiredKeys: nil, resultsLimit: 200)
+            } else {
+                page = try await database.records(matching: query, inZoneWith: zone, desiredKeys: nil, resultsLimit: 200)
+            }
+            for (_, result) in page.matchResults { records.append(try result.get()) }
+            cursor = page.queryCursor
+        } while cursor != nil
+        return records
     }
 
     private func currentAccountPartition() async throws -> String {

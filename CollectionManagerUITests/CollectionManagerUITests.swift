@@ -38,7 +38,7 @@ final class CollectionManagerUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Your collections"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.staticTexts["UI smoke collection"].exists)
         #else
-        XCTAssertTrue(app.staticTexts["No collections yet"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Overview"].waitForExistence(timeout: 10))
         #endif
         XCTAssertTrue(app.buttons["New collection"].exists)
     }

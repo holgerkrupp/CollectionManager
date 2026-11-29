@@ -22,6 +22,19 @@ struct SettingsView: View {
                     Toggle("Confirm before deleting", isOn: $confirmDeletes)
                 }
 
+                Section("Startup") {
+                    Picker("When CollectionManager opens", selection: Binding(
+                        get: { NavigationPreferences.startupBehavior },
+                        set: { NavigationPreferences.startupBehavior = $0 }
+                    )) {
+                        Text("Continue Where I Left Off").tag(StartupNavigationBehavior.continueWhereLeftOff)
+                        Text("Collection Overview").tag(StartupNavigationBehavior.overview)
+                    }
+                    Text("This preference is stored on this device and is not shared through iCloud.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+
                 Section("Games EAN lookup") {
                     SecureField("API key", text: $gamesEANAPIKey)
                     Button("Save API key") {

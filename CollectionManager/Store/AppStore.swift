@@ -16,6 +16,9 @@ import SwiftData
     let editSessions = CollectionEditSessions()
     var collections: [CollectionModel] = []
     var selectedCollection: CollectionModel?
+    private(set) var navigationDestination: NavigationDestination = .overview
+    private var navigationGeneration: UInt64 = 0
+    private var hasRestoredNavigationDestination = false
     var items: [CollectionItem] = [] { didSet { rebuildDerivedItemState() } }
     var webSyncs: [WebSyncRecord] = []
     var searchText = "" { didSet { rebuildVisibleItems() } }
@@ -90,7 +93,11 @@ import SwiftData
     func checkIntentOperation() throws {
         if let failure = persistenceError ?? itemActionError { throw RepositoryError.validation(failure) }
     }
-    func load() { loadCollections(); loadSelectedCollection() }
+    func load() {
+        loadCollections()
+        guard selectedCollection != nil else { return }
+        Task { await loadSelectedCollectionInBackground() }
+    }
     func loadCollections() {
         do {
             guard let repository else { return }
@@ -98,7 +105,13 @@ import SwiftData
             defer { isLoading = false }
             collections = try repository.collections()
             LocalNotificationPreferences.migrateLegacySettings(to: collections.map(\.id))
-            selectedCollection = selectedCollection.flatMap { selected in collections.first(where: { $0.id == selected.id }) } ?? collections.first
+            if !hasRestoredNavigationDestination {
+                hasRestoredNavigationDestination = true
+                let requested = ApplicationPreferences.navigationStore.startupDestination(availableCollectionIDs: Set(collections.map(\.id)))
+                applyNavigationDestination(requested, persist: false, loadItems: false)
+            } else {
+                reconcileNavigationDestinationAfterCollectionLoad()
+            }
             if case .metadata(let fieldID, _) = itemSort,
                selectedCollection?.metadataFields.contains(where: { $0.id == fieldID }) != true {
                 itemSort = .updatedDescending
@@ -109,7 +122,9 @@ import SwiftData
     }
     func loadSelectedCollection() {
         do {
-            guard let repository, let collectionID = selectedCollection?.id else { items = []; webSyncs = []; return }
+            guard let repository, let collectionID = selectedCollection?.id,
+                  case .collection(let destinationID) = navigationDestination,
+                  destinationID == collectionID else { items = []; webSyncs = []; return }
             isLoading = true
             defer { isLoading = false }
             items = try repository.items(in: collectionID)
@@ -119,21 +134,98 @@ import SwiftData
         } catch { persistenceError = error.localizedDescription }
     }
     func loadSelectedCollectionInBackground() async {
+        guard case .collection(let collectionID) = navigationDestination else { items = []; webSyncs = []; return }
+        await loadSelectedCollectionInBackground(collectionID: collectionID, generation: navigationGeneration)
+    }
+    private func loadSelectedCollectionInBackground(collectionID: UUID, generation: UInt64) async {
         do {
-            guard let repository, let backgroundRepository, let collectionID = selectedCollection?.id else { items = []; webSyncs = []; return }
+            guard let repository, let backgroundRepository else { items = []; webSyncs = []; return }
             isLoading = true
             defer { isLoading = false }
             let loadedItems = try await backgroundRepository.items(in: collectionID)
-            guard selectedCollection?.id == collectionID else { return }
+            guard navigationGeneration == generation,
+                  navigationDestination == .collection(collectionID),
+                  selectedCollection?.id == collectionID else { return }
             if items != loadedItems { items = loadedItems }
             webSyncs = try repository.webSyncs(for: collectionID)
             isLoading = false
 
-        } catch { persistenceError = error.localizedDescription }
+        } catch {
+            guard navigationGeneration == generation,
+                  navigationDestination == .collection(collectionID) else { return }
+            persistenceError = error.localizedDescription
+        }
     }
-    func select(_ collectionID: UUID?) { guard let collectionID, let collection = collections.first(where: { $0.id == collectionID }), selectedCollection?.id != collectionID else { return }; selectedCollection = collection; items = []; webSyncs = []; selectedState = nil; selectedBrand = nil; itemSort = .updatedDescending; Task { await loadSelectedCollectionInBackground() } }
+    func select(_ collectionID: UUID?) {
+        applyNavigationDestination(collectionID.map { .collection($0) } ?? .overview, persist: true)
+    }
+
+    func select(_ destination: NavigationDestination) {
+        applyNavigationDestination(destination, persist: true)
+    }
+
+    private func reconcileNavigationDestinationAfterCollectionLoad() {
+        switch navigationDestination {
+        case .overview:
+            selectedCollection = nil
+        case .collection(let id):
+            guard let collection = collections.first(where: { $0.id == id }) else {
+                applyNavigationDestination(.overview, persist: true, loadItems: false)
+                return
+            }
+            selectedCollection = collection
+        }
+    }
+
+    private func applyNavigationDestination(_ destination: NavigationDestination, persist: Bool, loadItems: Bool = true) {
+        let resolved: NavigationDestination
+        switch destination {
+        case .overview:
+            resolved = .overview
+        case .collection(let id):
+            guard collections.contains(where: { $0.id == id }) else {
+                applyNavigationDestination(.overview, persist: persist, loadItems: loadItems)
+                return
+            }
+            resolved = .collection(id)
+        }
+        navigationGeneration &+= 1
+        navigationDestination = resolved
+        if persist { ApplicationPreferences.navigationStore.recordExplicitDestination(resolved) }
+        switch resolved {
+        case .overview:
+            selectedCollection = nil
+            items = []
+            webSyncs = []
+        case .collection(let id):
+            guard let collection = collections.first(where: { $0.id == id }) else { return }
+            selectedCollection = collection
+            items = []
+            webSyncs = []
+            selectedState = nil
+            selectedBrand = nil
+            itemSort = .updatedDescending
+            if loadItems {
+                let generation = navigationGeneration
+                Task { await loadSelectedCollectionInBackground(collectionID: id, generation: generation) }
+            }
+        }
+    }
+
     @discardableResult func addCollection(name: String, icon: String, subtitle: String, category: CollectionCategory = .custom) -> Bool {
-        do { guard let repository else { return false }; try repository.addCollection(name: name, icon: icon, subtitle: subtitle, category: category); loadCollections(); loadSelectedCollection(); return true
+        do {
+            guard let repository else { return false }
+            let existingIDs = Set(collections.map(\.id))
+            try repository.addCollection(name: name, icon: icon, subtitle: subtitle, category: category)
+            loadCollections()
+            // Creating a collection is an explicit destination choice. It is
+            // intentionally resolved by identity rather than by array order.
+            if let created = collections.first(where: { !existingIDs.contains($0.id) }) {
+                select(created.id)
+            } else {
+                loadSelectedCollection()
+            }
+            return true
         } catch { persistenceError = error.localizedDescription; return false }
     }
     @discardableResult func updateCollection(_ collection: CollectionModel) -> Bool {
@@ -151,19 +243,18 @@ import SwiftData
         do {
             guard collection.role.canDelete, let backgroundRepository else { return }
             let previousCollections = collections
+            let previousDestination = navigationDestination
             collections.removeAll { $0.id == collection.id }
             if selectedCollection?.id == collection.id {
-                selectedCollection = collections.first
-                items = []
-                webSyncs = []
+                applyNavigationDestination(.overview, persist: true, loadItems: false)
             }
             await Task.yield()
             if try await backgroundRepository.deleteCollection(id: collection.id) {
+                loadCollections()
                 if selectedCollection != nil { await loadSelectedCollectionInBackground() }
             } else {
                 collections = previousCollections
-                selectedCollection = collections.first(where: { $0.id == collection.id }) ?? collections.first
-                await loadSelectedCollectionInBackground()
+                applyNavigationDestination(previousDestination, persist: false)
             }
 
         } catch { persistenceError = error.localizedDescription; loadCollections(); loadSelectedCollection() }
