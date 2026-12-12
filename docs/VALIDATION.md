@@ -1,4 +1,4 @@
-# CollectionManager 1.0 validation — 27 October 2026
+# CollectionManager 1.0 validation — 12 December 2026
 
 This records actual evidence, not release approval. Toolchain: Xcode 27.1
 (27A9275), Swift 6.4; M4 Pro / 24 GiB host, macOS 27.2. App language mode remains
@@ -11,6 +11,8 @@ Fresh remote clones at app `5bf59645f4fe851b8516ecc0af5e57b122b7e771` and kit
 the original three macOS tests, and kit tests with warnings as errors. The
 MealPlan reference was read at `c1285b95dc29d83479045e0bdd02421e474e000b`;
 its two existing local changes were preserved without modification.
+
+Historical source evidence below remains retained. The current integrated source is **7f4d052**. A final macOS run on this revision executed 177 unit tests with 1 existing skip and 0 failures; unsigned macOS and generic iOS Release builds both passed.
 
 Final source: **37ca6f8e613b47dba334bec0eb82d699055f7354**. The final checkout was cloned from remote main,
 with a new build directory and the checked-in remote package resolution; no
@@ -130,10 +132,10 @@ real incremental network counts remain acceptance gates.
    distribution-signed exports and supported-device archives. English is the
    sole 1.0 language; no additional translation is claimed.
 
-#2 is closed. Implementation issues #3/#4/#8/#15 can close with the local
-acceptance evidence; #5 remains open for its actual CI migration requirement.
-#6/#7/#9–#14/#16/#17 retain only their documented external/device/CI/release
-acceptance work. **#10, #16 and #17 remain open.**
+#2–#9, #11, #13–#15 and #21–#24 are closed on GitHub. #10, #12, #16–#20
+remain open for their documented production, device, marketing or release
+evidence. Manual evidence is consolidated in #19; implementation commits on
+the current main are listed below.
 
 ## Pushed implementation commits
 

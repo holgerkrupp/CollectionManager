@@ -1,9 +1,10 @@
 {
   "fill" : {
-    "automatic-gradient" : "srgb:0.93607,0.42824,0.74521,1.00000"
+    "automatic-gradient" : "display-p3:0.10498,0.13501,0.16113,1.00000"
   },
   "groups" : [
     {
+      "hidden" : true,
       "layers" : [
         {
           "blend-mode" : "normal",
@@ -40,7 +41,31 @@
           }
         }
       ],
-      "lighting" : "individual"
+      "lighting" : "individual",
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.5
+      },
+      "translucency" : {
+        "enabled" : true,
+        "value" : 0.3
+      }
+    },
+    {
+      "layers" : [
+        {
+          "image-name" : "Gemini_Generated_Image_6kk6046kk6046kk6.png",
+          "name" : "Gemini_Generated_Image_6kk6046kk6046kk6"
+        }
+      ],
+      "shadow" : {
+        "kind" : "neutral",
+        "opacity" : 0.5
+      },
+      "translucency" : {
+        "enabled" : true,
+        "value" : 0.3
+      }
     }
   ],
   "supported-platforms" : {

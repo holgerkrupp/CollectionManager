@@ -1,9 +1,10 @@
 # Release quality evidence and remaining checks
 
-Source audit: 27 October 2026, Xcode 27.1. This records implementation and
+Source audit: 12 December 2026, Xcode 27.2. This records implementation and
 repeatable checks; it does not certify App Store answers or physical-device
-accessibility, camera, signing, or account behavior. GitHub #13, #14, #16 and #17
-remain authoritative release gates.
+accessibility, camera, signing, or account behavior. GitHub #16, #17 and #19
+remain authoritative release gates; #13 source preparation is complete and its
+remaining manual evidence is tracked in #19.
 
 ## Data-flow inventory
 
