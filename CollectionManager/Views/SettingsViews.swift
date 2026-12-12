@@ -53,7 +53,7 @@ struct SettingsView: View {
                         } catch { credentialMessage = error.localizedDescription }
                     }
                     if let credentialMessage { Text(credentialMessage).font(.footnote) }
-                    Text("Games EAN lookup requires your own API key. Save it in this device’s Keychain; no built-in key is supplied. Only the barcode and authentication header are sent to levelcomplete.de. You can add games manually without a key.")
+                    Text("Games EAN lookup requires your own API key. Save it in this device’s Keychain; no built-in key is supplied. The barcode, authentication header and normal network request metadata are sent to levelcomplete.de. You can add games manually without a key.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }

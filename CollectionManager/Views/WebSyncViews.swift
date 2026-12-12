@@ -65,8 +65,12 @@ struct WebSyncRow: View {
                     .buttonStyle(.borderless)
                     .accessibilityLabel("Open in default browser")
             }
-            Button(action: onEdit) { Image(systemName: "pencil") }.buttonStyle(.borderless)
-            Button { Task { await store.syncWebSource(sync) } } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.borderless)
+            Button(action: onEdit) { Image(systemName: "pencil") }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Edit web source")
+            Button { Task { await store.syncWebSource(sync) } } label: { Image(systemName: "arrow.clockwise") }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Sync web source now")
         }
         .contextMenu {
             if let url = URL(string: sync.urlString), let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {

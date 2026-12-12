@@ -98,9 +98,9 @@ struct ItemEntity: AppEntity, IndexedEntity {
     var plainTextSummary: String {
         var lines = [title]
         if !byline.isEmpty { lines.append(byline) }
-        lines.append("Status: \(status)")
-        if quantity > 1 { lines.append("Quantity: \(quantity)") }
-        if !tags.isEmpty { lines.append("Tags: " + tags.joined(separator: ", ")) }
+        lines.append(String(localized: "Status: \(status)"))
+        if quantity > 1 { lines.append(String(localized: "Quantity: \(quantity)")) }
+        if !tags.isEmpty { lines.append(String(localized: "Tags: \(tags.joined(separator: ", "))")) }
         if !details.isEmpty { lines.append(details) }
         return lines.joined(separator: "\n")
     }

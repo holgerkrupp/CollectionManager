@@ -93,7 +93,7 @@ xcodebuild -exportLocalizations -project CollectionManager.xcodeproj -sdk iphone
   CODE_SIGNING_ALLOWED=NO
 ```
 
-The checked-in catalog contains 726 keys, including seven environment-recovery
+The checked-in catalog contains 741 keys, including seven environment-recovery
 strings added after the platform-export union. Entries are retained manually so
 exporting one platform cannot remove the other's strings. Refresh both exports and review their union when UI changes.
 Review catalog diffs; do not ship generated sample strings or claim untranslated
