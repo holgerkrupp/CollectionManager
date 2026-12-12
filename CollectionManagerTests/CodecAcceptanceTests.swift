@@ -152,6 +152,56 @@ import CollaborationCore
         XCTAssertEqual(try context.fetchCount(FetchDescriptor<SyncMutationRecord>()), 0)
     }
 
+    func testChildReferencesMustBelongToAnExistingItemInTheRoutedCollection() async throws {
+        let (container, actor, _, zone) = try await setup()
+        let otherCollectionID = UUID()
+        let wrongItemID = UUID()
+        let context = ModelContext(container)
+        let otherItem = try XCTUnwrap(CollectionPerformanceFixture.items(count: 1, collectionID: otherCollectionID).first)
+        context.insert(ItemRecord(from: CollectionItem(id: wrongItemID, collectionID: otherItem.collectionID, title: otherItem.title, brand: otherItem.brand, variant: otherItem.variant, itemDescription: otherItem.itemDescription, state: otherItem.state, quantity: otherItem.quantity, barcode: otherItem.barcode, createdAt: otherItem.createdAt, updatedAt: otherItem.updatedAt, consumedAt: otherItem.consumedAt, tags: otherItem.tags, metadata: otherItem.metadata, imageSystemName: otherItem.imageSystemName, imageData: otherItem.imageData, importSourceKey: otherItem.importSourceKey)))
+        try context.save()
+
+        let event = CKRecord(recordType: "CollectionEvent", recordID: CKRecord.ID(recordName: UUID().uuidString, zoneID: zone))
+        event["itemID"] = wrongItemID.uuidString; event["type"] = "created"; event["timestamp"] = Date() as CKRecordValue
+
+        let rating = CKRecord(recordType: "CollectionItemRating", recordID: CKRecord.ID(recordName: "\(wrongItemID.uuidString)-rating-participant", zoneID: zone))
+        rating["id"] = UUID().uuidString; rating["itemID"] = wrongItemID.uuidString; rating["participantID"] = "participant"; rating["value"] = 4; rating["updatedAt"] = Date() as CKRecordValue
+
+        let comment = CKRecord(recordType: "CollectionItemComment", recordID: CKRecord.ID(recordName: UUID().uuidString, zoneID: zone))
+        comment["itemID"] = wrongItemID.uuidString; comment["participantID"] = "participant"; comment["text"] = "orphan"; comment["createdAt"] = Date() as CKRecordValue; comment["updatedAt"] = Date() as CKRecordValue
+
+        for record in [event, rating, comment] {
+            do {
+                try await actor.applyRemoteChanges(records: [record], deletedRecordIDs: [], in: .private)
+                XCTFail("A child referencing an item in another collection must be rejected")
+            } catch {
+                XCTAssertTrue(error is CollectionCodecError)
+            }
+        }
+
+        let check = ModelContext(container)
+        XCTAssertEqual(try check.fetchCount(FetchDescriptor<EventRecord>()), 0)
+        XCTAssertEqual(try check.fetchCount(FetchDescriptor<ItemRatingRecord>()), 0)
+        XCTAssertEqual(try check.fetchCount(FetchDescriptor<ItemCommentRecord>()), 0)
+        XCTAssertEqual(try check.fetchCount(FetchDescriptor<ItemRecord>()), 1)
+        XCTAssertEqual(try check.fetch(FetchDescriptor<ItemRecord>()).first?.collectionID, otherCollectionID)
+    }
+
+    func testCollectionRootDeletionDeactivatesItsZoneAndRetainsReadOnlyData() async throws {
+        let (container, actor, collectionID, zone) = try await setup()
+        try await actor.applyRemoteChanges(
+            records: [],
+            deletedRecordIDs: [CKRecord.ID(recordName: collectionID.uuidString, zoneID: zone)],
+            in: .private
+        )
+
+        let zones = try await actor.knownZones(in: .private)
+        XCTAssertTrue(zones.isEmpty)
+        let repository = CollectionRepository(context: ModelContext(container))
+        XCTAssertEqual(try repository.collections().first?.role, .viewer)
+        XCTAssertNotNil(try repository.collections().first)
+    }
+
     func testSameZoneNameWithDifferentOwnersAndScopesRoutesToSeparateCollections() async throws {
         let container = try container()
         let actor = codec(container)

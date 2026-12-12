@@ -679,6 +679,14 @@ actor CollectionRecordCodec: ModelActor, DurableSwiftDataRecordCodec {
         }
     }
 
+    private func requireItem(_ itemID: UUID, in collectionID: UUID) throws {
+        guard try first(FetchDescriptor<ItemRecord>(predicate: #Predicate {
+            $0.id == itemID && $0.collectionID == collectionID
+        })) != nil else {
+            throw CollectionCodecError.malformedRecord
+        }
+    }
+
     private func systemState(for id: CKRecord.ID, scope: CollaborationDatabaseScope) throws -> CollectionCloudRecordState? {
         let key = partition, name = id.recordName, owner = id.zoneID.ownerName, zone = id.zoneID.zoneName, raw = scope.rawValue
         return try modelContext.fetch(FetchDescriptor<CollectionCloudRecordState>(predicate: #Predicate { $0.partition == key && $0.scope == raw && $0.recordName == name && $0.ownerName == owner && $0.zoneName == zone })).first
@@ -870,10 +878,12 @@ actor CollectionRecordCodec: ModelActor, DurableSwiftDataRecordCodec {
             if let asset { value.imageData = asset }
         case "CollectionEvent":
             guard let id = uuid, let itemID = UUID(uuidString: record["itemID"] as? String ?? "") else { throw CollectionCodecError.malformedRecord }
+            try requireItem(itemID, in: collectionID)
             if try first(FetchDescriptor<EventRecord>(predicate: #Predicate { $0.id == id })) != nil { return }
             let value = EventRecord(itemID: itemID, collectionID: collectionID, type: record["type"] as? String ?? "unknown", note: record["note"] as? String); value.id = id; value.timestamp = record["timestamp"] as? Date ?? .distantPast; modelContext.insert(value)
         case "CollectionItemRating":
             guard let itemID = UUID(uuidString: record["itemID"] as? String ?? ""), let participant = record["participantID"] as? String, let id = UUID(uuidString: record["id"] as? String ?? "") else { throw CollectionCodecError.malformedRecord }
+            try requireItem(itemID, in: collectionID)
             let existing = try first(FetchDescriptor<ItemRatingRecord>(predicate: #Predicate { $0.itemID == itemID && $0.participantID == participant && $0.collectionID == collectionID }))
             let updated = record["updatedAt"] as? Date ?? .distantPast
             if let existing, existing.updatedAt > updated { return }
@@ -881,6 +891,7 @@ actor CollectionRecordCodec: ModelActor, DurableSwiftDataRecordCodec {
             if existing == nil { modelContext.insert(value) }; value.participantName = record["participantName"] as? String ?? ""; value.value = record["value"] as? Int ?? 0; value.updatedAt = updated
         case "CollectionItemComment":
             guard let id = uuid, let itemID = UUID(uuidString: record["itemID"] as? String ?? ""), let participant = record["participantID"] as? String, let text = record["text"] as? String else { throw CollectionCodecError.malformedRecord }
+            try requireItem(itemID, in: collectionID)
             let existing = try first(FetchDescriptor<ItemCommentRecord>(predicate: #Predicate { $0.id == id && $0.collectionID == collectionID }))
             let updated = record["updatedAt"] as? Date ?? .distantPast
             if let existing, existing.updatedAt > updated { return }
@@ -896,7 +907,10 @@ actor CollectionRecordCodec: ModelActor, DurableSwiftDataRecordCodec {
         let state = try systemState(for: id, scope: scope)
         let uuid = UUID(uuidString: id.recordName)
         if state?.recordType == "Collection" || uuid == collectionID {
-            if let zone = try zones().first(where: { $0.collectionID == collectionID }) { zone.roleRawValue = "viewer" }
+            if let zone = try zones().first(where: { $0.collectionID == collectionID }) {
+                zone.roleRawValue = "viewer"
+                zone.active = false
+            }
             try applyAccess(collectionID: collectionID, role: .viewer)
             return // Preserve the graph on lost root/zone access; never delete owner data.
         }
