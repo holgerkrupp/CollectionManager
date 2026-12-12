@@ -14,6 +14,7 @@ struct RootView: View {
     @State private var showingSettings = false
     #endif
     @State private var showingOnboarding = false
+    @State private var collectionSearchText = ""
     @SceneStorage("navigation.destination") private var sceneDestinationRaw = NavigationDestination.overviewRawValue
     @State private var selectedDestination: NavigationDestination = .overview
     @State private var pendingNavigation: NavigationDestination?
@@ -26,7 +27,19 @@ struct RootView: View {
                     Label("Overview", systemImage: "square.grid.2x2")
                         .tag(NavigationDestination.overview)
                 }
-                Section("Your collections") { ForEach(store.collections) { collection in CollectionRow(collection: collection).tag(NavigationDestination.collection(collection.id)).swipeActions(edge: .trailing, allowsFullSwipe: false) { if collection.role.canDelete { Button(role: .destructive) { collectionPendingDeletion = collection } label: { Label("Delete", systemImage: "trash") } } } } }
+                Section("Your collections") {
+                    ForEach(filteredCollections) { collection in
+                        CollectionRow(collection: collection)
+                            .tag(NavigationDestination.collection(collection.id))
+                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                if collection.role.canDelete {
+                                    Button(role: .destructive) { collectionPendingDeletion = collection } label: {
+                                        Label("Delete", systemImage: "trash")
+                                    }
+                                }
+                            }
+                    }
+                }
                 Section {
                     #if os(macOS)
                     Button {
@@ -37,7 +50,10 @@ struct RootView: View {
                     Button { showingSettings = true } label: { Label("Settings", systemImage: "gearshape") }
                     #endif
                 }
-            }.refreshable { await store.syncCollections() }
+            }
+                .listStyle(.sidebar)
+                .searchable(text: $collectionSearchText, prompt: "Search collections")
+                .refreshable { await store.syncCollections() }
                 .navigationTitle("Collections")
                 .onChange(of: store.navigationDestination) { _, destination in
                     selectedDestination = destination
@@ -47,7 +63,9 @@ struct RootView: View {
         } detail: {
             switch selectedDestination {
             case .overview:
-                CollectionOverviewView()
+                CollectionOverviewView { destination in
+                    requestSelection(destination)
+                }
             case .collection(let id):
                 if store.selectedCollection?.id == id { CollectionDetailView() }
                 else { ProgressView("Opening collection…") }
@@ -131,14 +149,25 @@ struct RootView: View {
         return !session.hasChanges
     }
 
+    private var filteredCollections: [CollectionModel] {
+        let query = collectionSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return store.collections }
+        return store.collections.filter {
+            $0.name.localizedCaseInsensitiveContains(query) || $0.caption.localizedCaseInsensitiveContains(query)
+        }
+    }
+
 }
 
 private struct CollectionOverviewView: View {
     @Environment(AppStore.self) private var store
+    let onSelect: (NavigationDestination) -> Void
+
+    private let cardColors: [Color] = [.indigo, .orange, .teal, .blue, .purple, .pink]
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            VStack(alignment: .leading, spacing: 22) {
                 VStack(alignment: .leading, spacing: 6) {
                     Label("Your collection overview", systemImage: "square.grid.2x2")
                         .font(.title2.weight(.semibold))
@@ -148,23 +177,93 @@ private struct CollectionOverviewView: View {
                         .foregroundStyle(.secondary)
                 }
                 if !store.collections.isEmpty {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("Collections").font(.headline)
-                        ForEach(store.collections) { collection in
-                            Label(collection.name, systemImage: collection.icon)
-                                .foregroundStyle(.primary)
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Collections")
+                            .font(.headline)
+                        LazyVStack(spacing: 12) {
+                            ForEach(Array(store.collections.enumerated()), id: \.element.id) { index, collection in
+                                Button {
+                                    onSelect(.collection(collection.id))
+                                } label: {
+                                    CollectionOverviewCard(collection: collection, color: cardColors[index % cardColors.count])
+                                }
+                                .buttonStyle(.plain)
+                            }
                         }
                     }
-                    .padding()
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 14))
                 }
             }
-            .frame(maxWidth: 620, alignment: .leading)
-            .padding()
+            .frame(maxWidth: 680, alignment: .leading)
+            .padding(.horizontal)
+            .padding(.vertical, 24)
         }
+        .background(Color.platformGroupedBackground.ignoresSafeArea())
         .navigationTitle("Overview")
     }
 }
 
-struct CollectionRow: View { let collection: CollectionModel; var body: some View { HStack(spacing: 12) { Image(systemName: collection.icon).font(.title3).foregroundStyle(Color.accentColor).frame(width: 30); VStack(alignment: .leading) { Text(collection.name).font(.headline); Text(collection.caption).font(.caption).foregroundStyle(.secondary) } } } }
+private struct CollectionOverviewCard: View {
+    let collection: CollectionModel
+    let color: Color
+
+    var body: some View {
+        HStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text(collection.name)
+                    .font(.title3.weight(.bold))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                Text(collection.caption)
+                    .font(.subheadline)
+                    .lineLimit(2)
+                    .opacity(0.88)
+                Text(collection.category.name)
+                    .font(.caption.weight(.medium))
+                    .opacity(0.78)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            Image(systemName: collection.icon)
+                .font(.title2.weight(.semibold))
+                .frame(width: 52, height: 52)
+                .background(.white.opacity(0.18), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .accessibilityHidden(true)
+        }
+        .foregroundStyle(.white)
+        .padding(18)
+        .background(color.gradient, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .stroke(.white.opacity(0.18), lineWidth: 1)
+        }
+        .shadow(color: color.opacity(0.22), radius: 12, y: 6)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(collection.name), \(collection.caption), \(collection.category.name)")
+        .accessibilityHint("Opens this collection")
+    }
+}
+
+struct CollectionRow: View {
+    let collection: CollectionModel
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: collection.icon)
+                .font(.headline.weight(.semibold))
+                .foregroundStyle(.tint)
+                .frame(width: 34, height: 34)
+                .background(.tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(collection.name)
+                    .font(.headline)
+                    .lineLimit(1)
+                Text(collection.caption)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(collection.name), \(collection.caption)")
+    }
+}
