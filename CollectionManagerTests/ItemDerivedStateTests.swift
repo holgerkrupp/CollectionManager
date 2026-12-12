@@ -2,6 +2,37 @@ import XCTest
 @testable import CollectionManager
 
 @MainActor final class ItemDerivedStateTests: XCTestCase {
+    func testConfiguredStatusCountsPreserveIdentityOrderPresentationAndZeroCounts() throws {
+        let statuses = [
+            CollectionStatus(id: "owned", name: "Owned Things", color: .indigo, symbol: "shippingbox.fill"),
+            CollectionStatus(id: "wishlist", name: "Maybe Later", color: .pink, symbol: "heart"),
+            CollectionStatus(id: "retired", name: "Retired", color: .gray, symbol: "archivebox")
+        ]
+        var items = CollectionPerformanceFixture.items(count: 3)
+        items[0].state = ItemState(rawValue: "wishlist")
+        items[1].state = ItemState(rawValue: "owned")
+        items[2].state = ItemState(rawValue: "owned")
+
+        let derived = try ItemDerivedState.prepare(items: items, statuses: statuses)
+
+        XCTAssertEqual(derived.statusCounts, [
+            ItemDerivedStatus(id: "owned", name: "Owned Things", color: .indigo, symbol: "shippingbox.fill", count: 2),
+            ItemDerivedStatus(id: "wishlist", name: "Maybe Later", color: .pink, symbol: "heart", count: 1),
+            ItemDerivedStatus(id: "retired", name: "Retired", color: .gray, symbol: "archivebox", count: 0)
+        ])
+    }
+
+    func testConfiguredStatusCountsIgnoreItemsOutsideConfiguration() throws {
+        let statuses = [CollectionStatus(id: "owned", name: "Owned")]
+        var item = CollectionPerformanceFixture.items(count: 1)[0]
+        item.state = ItemState(rawValue: "unconfigured")
+
+        let derived = try ItemDerivedState.prepare(items: [item], statuses: statuses)
+
+        XCTAssertEqual(derived.statusCounts.map(\.id), ["owned"])
+        XCTAssertEqual(derived.statusCounts.map(\.count), [0])
+    }
+
     func testDeterministicFixturePreservesBrandOrderingAndOnlyNamedStateCounts() throws {
         let items = CollectionPerformanceFixture.items(count: 12)
         let derived = try ItemDerivedState.prepare(items: items)
