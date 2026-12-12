@@ -21,10 +21,11 @@ import SwiftData
     private var hasRestoredNavigationDestination = false
     var items: [CollectionItem] = [] { didSet { rebuildDerivedItemState() } }
     var webSyncs: [WebSyncRecord] = []
-    var searchText = "" { didSet { rebuildVisibleItems() } }
-    var selectedState: ItemState? { didSet { rebuildVisibleItems() } }
-    var selectedBrand: String? { didSet { rebuildVisibleItems() } }
-    var itemSort: ItemSort = .updatedDescending { didSet { rebuildVisibleItems() } }
+    private var isRestoringCollectionPreferences = false
+    var searchText = "" { didSet { persistCollectionPreferencesIfNeeded(); rebuildVisibleItems() } }
+    var selectedState: ItemState? { didSet { persistCollectionPreferencesIfNeeded(); rebuildVisibleItems() } }
+    var selectedBrand: String? { didSet { persistCollectionPreferencesIfNeeded(); rebuildVisibleItems() } }
+    var itemSort: ItemSort = .updatedDescending { didSet { persistCollectionPreferencesIfNeeded(); rebuildVisibleItems() } }
     private var searchIndex = ItemSearchIndex()
     private var derivedTask: Task<ItemDerivedState, Error>?
     private var derivedGeneration: UInt64 = 0
@@ -35,6 +36,7 @@ import SwiftData
     private(set) var brands: [String] = []
     private(set) var hasDateTags = false
     private(set) var stats: (stored: Int, consumed: Int, wanted: Int) = (0, 0, 0)
+    private(set) var statusCounts: [ItemDerivedStatus] = []
     private(set) var pendingItemOperations: Set<UUID> = []
     private(set) var isBulkOperationInProgress = false
     /// Set when a delete could not be applied, so the UI can explain it
@@ -178,6 +180,7 @@ import SwiftData
     }
 
     private func applyNavigationDestination(_ destination: NavigationDestination, persist: Bool, loadItems: Bool = true) {
+        persistCollectionPreferencesIfNeeded()
         let resolved: NavigationDestination
         switch destination {
         case .overview:
@@ -202,9 +205,7 @@ import SwiftData
             selectedCollection = collection
             items = []
             webSyncs = []
-            selectedState = nil
-            selectedBrand = nil
-            itemSort = .updatedDescending
+            restoreCollectionPreferences(for: collection)
             if loadItems {
                 let generation = navigationGeneration
                 Task { await loadSelectedCollectionInBackground(collectionID: id, generation: generation) }
@@ -593,19 +594,20 @@ import SwiftData
         let generation = derivedGeneration
         let snapshot = items
         let locale = Locale.current
+        let configuredStatuses = statuses
         if let collectionID = snapshot.first?.collectionID, visibleItems.first?.collectionID != collectionID {
-            visibleItems = []; brands = []; hasDateTags = false; stats = (0, 0, 0)
+            visibleItems = []; brands = []; hasDateTags = false; stats = (0, 0, 0); statusCounts = []
         }
         if snapshot.isEmpty {
             derivedTask = nil
             searchIndex = ItemSearchIndex()
-            brands = []; hasDateTags = false; stats = (0, 0, 0)
+            brands = []; hasDateTags = false; stats = (0, 0, 0); statusCounts = []
             visibleItems = []
             rebuildVisibleItems()
             return
         }
         let worker = Task.detached(priority: .userInitiated) {
-            try ItemDerivedState.prepare(items: snapshot, locale: locale)
+            try ItemDerivedState.prepare(items: snapshot, statuses: configuredStatuses, locale: locale)
         }
         derivedTask = worker
         Task { [weak self] in
@@ -616,9 +618,39 @@ import SwiftData
                 self.brands = result.brands
                 self.hasDateTags = result.hasDateTags
                 self.stats = result.stats
+                self.statusCounts = result.statusCounts
+                if let brand = self.selectedBrand, !result.brands.contains(brand) {
+                    self.selectedBrand = nil
+                }
+                if !result.hasDateTags, case .dateAscending = self.itemSort { self.itemSort = .updatedDescending }
+                if !result.hasDateTags, case .dateDescending = self.itemSort { self.itemSort = .updatedDescending }
             } catch { /* A newer item/locale generation owns preparation. */ }
         }
         rebuildVisibleItems()
+    }
+    private func persistCollectionPreferencesIfNeeded() {
+        guard !isRestoringCollectionPreferences, let collectionID = selectedCollection?.id else { return }
+        ApplicationPreferences.collectionFilterStore.save(
+            CollectionFilterPreferences(searchText: searchText, selectedState: selectedState,
+                                       selectedBrand: selectedBrand, sort: itemSort),
+            for: collectionID)
+    }
+
+    private func restoreCollectionPreferences(for collection: CollectionModel) {
+        let saved = ApplicationPreferences.collectionFilterStore.preferences(for: collection.id)
+        isRestoringCollectionPreferences = true
+        searchText = saved.searchText
+        selectedState = saved.selectedState.flatMap { state in
+            collection.statuses.contains(where: { $0.id == state.rawValue }) ? state : nil
+        }
+        selectedBrand = saved.selectedBrand
+        if case .metadata(let fieldID, let direction) = saved.sort,
+           collection.metadataFields.contains(where: { $0.id == fieldID }) {
+            itemSort = .metadata(fieldID: fieldID, direction: direction)
+        } else {
+            itemSort = saved.sort
+        }
+        isRestoringCollectionPreferences = false
     }
 
     private func reportPersistenceFailure() {
