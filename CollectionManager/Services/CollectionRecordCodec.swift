@@ -780,7 +780,21 @@ actor CollectionRecordCodec: ModelActor, DurableSwiftDataRecordCodec {
         modelContext.author = "CollectionManager.remote"
         defer { modelContext.author = nil }
         let pending = try outgoing(scope).filter { $0.operation == "save" || $0.operation == "delete" }
-        for record in records.sorted(by: { $0.recordType == "Collection" && $1.recordType != "Collection" }) {
+        // CloudKit does not guarantee parent-before-child order in a fetched
+        // batch. Apply roots and items first so child integrity validation can
+        // reject genuine orphans without rejecting a valid child-first delta.
+        let priority: (CKRecord) -> Int = {
+            switch $0.recordType {
+            case "Collection": return 0
+            case "CollectionItem": return 1
+            default: return 2
+            }
+        }
+        let orderedRecords = records.enumerated().sorted {
+            let left = priority($0.element), right = priority($1.element)
+            return left == right ? $0.offset < $1.offset : left < right
+        }.map(\.element)
+        for record in orderedRecords {
             if try isPrivateShadow(record.recordID, scope: scope) {
                 if try baselineRows(for: record.recordID, scope: scope).isEmpty {
                     try stage(.save(record), mutationIDs: [], scope: scope, baseline: true, forceQuarantine: true)

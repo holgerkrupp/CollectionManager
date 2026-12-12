@@ -240,7 +240,7 @@ struct CollectionDetailView: View {
 
     private var header: some View { HStack { VStack(alignment: .leading, spacing: 4) { Text("Your shared shelf").font(.title2.bold()); Text("Everything you want to remember, together.").foregroundStyle(.secondary) }; Spacer(); Image(systemName: store.selectedCollection?.icon ?? "square.stack").font(.system(size: 32)).foregroundStyle(.pink).padding(14).background(.pink.opacity(0.12), in: .circle) } }
     private var syncBanner: some View { Group { if store.syncState == .syncing { Label("Syncing collaboration changes…", systemImage: "arrow.triangle.2.circlepath").foregroundStyle(.secondary) } else if let error = store.syncError { HStack { Button { showingSyncError = true } label: { Label("Sync needs attention", systemImage: "exclamationmark.icloud") }.buttonStyle(.plain); Spacer(); Button("Retry") { Task { await store.syncCollections() } } }.font(.footnote).foregroundStyle(.orange).help(error) } else if store.syncState == .idle { Label("Changes are saved to iCloud", systemImage: "checkmark.icloud").font(.footnote).foregroundStyle(.secondary) } } }
-    private var stats: some View { HStack(spacing: 10) { ForEach(store.statusCounts, id: \.id) { status in StatTile(value: status.count, label: status.name, color: status.color.color, symbol: status.symbol) } } }
+    private var stats: some View { ScrollView(.horizontal) { HStack(spacing: 10) { ForEach(store.statusCounts, id: \.id) { status in StatTile(value: status.count, label: status.name, color: status.color.color, symbol: status.symbol).frame(minWidth: 112) } } }.scrollIndicators(.hidden) }
     private var filterBar: some View {
         @Bindable var store = store
         return ScrollView(.horizontal, showsIndicators: false) {

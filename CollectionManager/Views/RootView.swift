@@ -163,7 +163,7 @@ private struct CollectionOverviewView: View {
     @Environment(AppStore.self) private var store
     let onSelect: (NavigationDestination) -> Void
 
-    private let cardColors: [Color] = [.indigo, .orange, .teal, .blue, .purple, .pink]
+    private let cardColors: [Color] = [.indigo, .purple, .teal, .blue, .brown, .pink]
 
     var body: some View {
         ScrollView {

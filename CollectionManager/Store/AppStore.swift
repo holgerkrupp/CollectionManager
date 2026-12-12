@@ -601,7 +601,8 @@ import SwiftData
         if snapshot.isEmpty {
             derivedTask = nil
             searchIndex = ItemSearchIndex()
-            brands = []; hasDateTags = false; stats = (0, 0, 0); statusCounts = []
+            brands = []; hasDateTags = false; stats = (0, 0, 0)
+            statusCounts = statuses.map { ItemDerivedStatus(id: $0.id, name: $0.name, color: $0.color, symbol: $0.symbol, count: 0) }
             visibleItems = []
             rebuildVisibleItems()
             return

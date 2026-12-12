@@ -8010,6 +8010,28 @@
         }
       }
     },
+    "Search collections" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Search collections"
+          }
+        }
+      }
+    },
+    "Opens this collection" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opens this collection"
+          }
+        }
+      }
+    },
     "Your selection is still here. Review the library before retrying." : {
       "extractionState" : "manual",
       "localizations" : {

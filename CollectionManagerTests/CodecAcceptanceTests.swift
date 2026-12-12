@@ -137,7 +137,8 @@ import CollaborationCore
         let event = CKRecord(recordType: "CollectionEvent", recordID: CKRecord.ID(recordName: UUID().uuidString, zoneID: zone))
         event["itemID"] = child.recordID.recordName; event["type"] = "created"
         event["timestamp"] = Date(timeIntervalSince1970: 200)
-        try await actor.applyRemoteChanges(records: [child, event, event], deletedRecordIDs: [], in: .private)
+        // The server may deliver a child before its parent in the same batch.
+        try await actor.applyRemoteChanges(records: [event, child, event], deletedRecordIDs: [], in: .private)
         var context = ModelContext(container)
         XCTAssertEqual(try context.fetchCount(FetchDescriptor<CollectionRecord>()), 1)
         XCTAssertEqual(try context.fetchCount(FetchDescriptor<ItemRecord>()), 1)
